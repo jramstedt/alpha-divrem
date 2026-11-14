@@ -1,0 +1,42 @@
+name: Alpha EV56 Build & Bare-Metal QEMU Verification
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Alpha cross-toolchain and QEMU system emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-alpha-linux-gnu binutils-alpha-linux-gnu qemu-system-misc python3
+
+      - name: Build static libraries, ELF binaries, and SRM boot images
+        run: |
+          make all
+
+      - name: Run bare-metal verification suites in QEMU (Clipper EV56)
+        run: |
+          set -o pipefail
+          timeout 60s make test | tee qemu-test.log
+          grep -F "[PASS] All 8 routines" qemu-test.log | wc -l | grep -qx "2"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: alpha-ev56-divrem-artifacts
+          path: |
+            libdivision.a
+            libdivision_int.a
+            test/test_divrem.elf
+            test/test_divrem.bin
+            test/test_divrem.img
+            test/test_divrem_int.elf
+            test/test_divrem_int.bin
+            test/test_divrem_int.img

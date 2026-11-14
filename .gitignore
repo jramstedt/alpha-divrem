@@ -1,0 +1,20 @@
+# Compiled objects and static libraries
+*.o
+*.a
+
+# Bare-metal ELF, raw binary, SRM boot image, and ECOFF artifacts
+*.elf
+*.bin
+*.img
+*.ecoff
+
+# CI / QEMU test logs and archives
+*.log
+*.zip
+*.tar.gz
+
+# Editor / OS temporary files
+*~
+*.swp
+.DS_Store
+.idea
