@@ -93,7 +93,7 @@
         /* Fetch Bundle B (16 bytes) */
         cmpule  $25, $27, $28               /* E0: $28 = 1 if divisor <= remainder, else 0 */
         or      $24, $28, $24               /* E1: Append quotient bit (0 or 1) to bit 0 */
-        cmovne  $28, $25, $28               /* E0: $28 = ($28 ? divisor : 0) [2-cyc lat] */
+        cmovne  $28, $25, $28               /* E0/E1: $28 = ($28 ? divisor : 0) [1-cyc lat] */
         subq    $27, $28, $27               /* E0: remainder -= ($28 ? divisor : 0) */
     .endm
 
@@ -169,9 +169,7 @@
             .endif
         .endif
         /* Clear bit 55 of $23 so KSEG PCs (0xFFFFFC00...) are not misread as 32-bit */
-        lda     $28, 1($31)                 /* E0: Load constant 1 */
-        sll     $28, 55, $28                /* E0: Shift mask to bit 55 */
-        bic     $23, $28, $23               /* E1: Force bit 55 = 0 (64-bit mode) */
+        zapnot  $23, 0x3f, $23              /* E0: Clear bytes 6..7 (bit 55 = 0, KSEG safe) */
         br      $31, __divrem_core          /* E1: Jump to shared core ($31 = no link) */
     .endif
     .end \name
