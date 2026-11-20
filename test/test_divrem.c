@@ -364,14 +364,15 @@ int main(void) {
             0x5555555555555555LL, -0x5555555555555555LL,
             INT64_MAX, INT64_MIN + 1, INT64_MIN
     };
-    const size_t n64 = sizeof(vals64) / sizeof(vals64);
+    const size_t n64 = sizeof(vals64) / sizeof(*vals64);
 
-    srm_puts("[1/3] Testing 64-bit edge matrix... ");
+    srm_puts("[1/3] Testing 64-bit edge matrix ");
     for (size_t i = 0; i < n64; i++) {
         for (size_t j = 0; j < n64; j++) {
             check_q(vals64[i], vals64[j]);
             check_qu((uint64_t)vals64[i], (uint64_t)vals64[j]);
         }
+        srm_puts(".");
     }
     srm_puts("done\r\n");
 
@@ -380,20 +381,21 @@ int main(void) {
             4096, -4096, 65536, -65536, 0x55555555, -0x55555555,
             INT32_MAX, INT32_MIN + 1, INT32_MIN
     };
-    const size_t n32 = sizeof(vals32) / sizeof(vals32);
+    const size_t n32 = sizeof(vals32) / sizeof(*vals32);
 
-    srm_puts("[2/3] Testing 32-bit edge matrix... ");
+    srm_puts("[2/3] Testing 32-bit edge matrix ");
     for (size_t i = 0; i < n32; i++) {
         for (size_t j = 0; j < n32; j++) {
             check_l(vals32[i], vals32[j]);
             check_lu((uint32_t)vals32[i], (uint32_t)vals32[j]);
         }
+        srm_puts(".");
     }
     srm_puts("done\r\n");
 
-    srm_puts("[3/3] Running 2000 random vectors ");
+    srm_puts("[3/3] Running 8000 random vectors ");
     uint64_t rng = 0x123456789ABCDEF0ULL;
-    for (int k = 0; k < 2000; k++) {
+    for (int k = 0; k < 8000; k++) {
         if ((k & 0xFF) == 0) {
             srm_puts(".");
         }
