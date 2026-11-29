@@ -20,8 +20,23 @@ static size_t c_strlen(const char *s) {
 
 static void srm_puts(const char *str) {
     uint64_t len = (uint64_t)c_strlen(str);
-    /* Channel 0 = primary console */
-    srm_dispatch(SRM_CCB_PUTS, 0, (uint64_t)(uintptr_t)str, len, 0);
+    uint64_t off = 0;
+
+    while (off < len) {
+        uint64_t ret = srm_dispatch(SRM_CCB_PUTS, 0,
+                                    (uint64_t)(uintptr_t)(str + off),
+                                    len - off, 0);
+        /* Top bits set (bit 63) indicate an SRM error */
+        if (ret >> 63) {
+            break;
+        }
+        /* Lower 32 bits contain the number of characters written */
+        uint32_t written = (uint32_t)(ret & 0xFFFFFFFFUL);
+        if (written == 0) {
+            continue;
+        }
+        off += written;
+    }
 }
 
 #endif //ALPHA_SRM_H

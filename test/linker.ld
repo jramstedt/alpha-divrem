@@ -3,11 +3,11 @@ OUTPUT_FORMAT("elf64-alpha")
 OUTPUT_ARCH(alpha)
 ENTRY(_start)
 
-KSEG_BASE = 0xfffffc0000000000;
+PROVIDE(KSEG_BASE = 0x0); /* QEMU KSEG 0xfffffc0000000000 */
 
 SECTIONS
 {
-    . = KSEG_BASE + 0x00200000;
+    . = KSEG_BASE + (KSEG_BASE != 0 ? 0x00200000 : 0x20000000);
 
     .text : AT(ADDR(.text) - KSEG_BASE) {
         *(.text.entry)

@@ -8,11 +8,8 @@ _start:
     br      $27, 1f
 1:  ldgp    $29, 0($27)
 
-    /* Initialize a 16-byte aligned stack in KSEG */
-    lda     $30, _stack_top
-
-    /* Save incoming $16 (a0) in callee-saved $9 */
-    mov     $16, $9
+    /* Keep SRM's valid bootstrap stack, 16-byte aligned */
+    bic     $30, 15, $30
 
     /* Zero out the .bss section */
     lda     $0, _bss_start
@@ -24,36 +21,26 @@ _start:
     cmplt   $0, $1, $2
     bne     $2, 1b
 
-2:  /* Load "HWRPB\0\0\0" magic signature (0x0000004250525748) into $10 */
-    ldah    $10, 0x0042($31)
-    lda     $10, 0x5052($10)
-    sll     $10, 16, $10
-    lda     $10, 0x5748($10)
-
-    /* Candidate 1: Check if $9 (incoming a0) is 8-byte aligned and has HWRPB magic */
-    and     $9, 7, $0
-    bne     $0, 3f              /* Skip if unaligned */
-    beq     $9, 3f              /* Skip if NULL */
-    ldq     $0, 8($9)           /* Read signature at offset 0x08 */
-    cmpeq   $0, $10, $1
-    bne     $1, 5f              /* Found valid HWRPB in $9! */
-
-3:  /* Candidate 2: Check KSEG physical 0x0 (0xfffffc0000000000 - QEMU & native SRM) */
-    lda     $9, -0x400($31)     /* $9 = 0xfffffffffffffc00 */
-    sll     $9, 32, $9          /* $9 = 0xfffffc0000000000 */
-    ldq     $0, 8($9)
-    cmpeq   $0, $10, $1
-    bne     $1, 5f              /* Found valid HWRPB at 0xfffffc0000000000! */
-
-4:  /* Candidate 3: Fallback to SRM virtual HWRPB mapping (0x10000000) */
-    ldah    $9, 0x1000($31)
-
-5:  /* Save verified HWRPB address */
+    /* Architectural SRM virtual HWRPB (0x10000000) */
+2:  ldah    $9, 0x1000($31)
     stq     $9, hwrpb_addr
 
-    /* Enable hardware Floating-Point Unit (PAL_wrfen with a0 = 1) */
-    lda     $16, 1($31)
-    call_pal 0x2b
+    /* Detect active PALcode flavor from struct SLOT -> PAL_REV (slot + 0xA8):
+     *   PAL_REV byte 2: 1 = OpenVMS PALcode      -> call_pal 0x0c (MTPR_FEN)
+     *                   2 = Digital UNIX PALcode -> call_pal 0x2b (PAL_wrfen)
+     */
+    ldq     $0, hwrpb_addr          /* Load HWRPB KSEG address */
+    ldq     $1, 0xA0($0)            /* Read SLOT_OFFSET (HWRPB + 0xA0) */
+    addq    $0, $1, $1              /* $1 = struct SLOT base */
+    ldq     $2, 0xA8($1)            /* Read PAL_REV at slot + 0xA8 */
+    extbl   $2, 2, $2               /* Extract byte 2: PALcode type (1 = OpenVMS, 2 = OSF/1) */
+    cmpeq   $2, 1, $2               /* Is OpenVMS PALcode running? */
+    lda     $16, 1($31)             /* $16 = 1 (enable FPU) */
+    beq     $2, 1f                  /* If OSF/1 (e.g. QEMU Clipper), branch to 0x2b */
+    call_pal 0x0c                   /* OpenVMS MTPR_FEN */
+    br      $31, 2f
+1:  call_pal 0x2b                   /* Digital UNIX / QEMU PAL_wrfen */
+2:
 
     /* Load main's address into PV ($27) and call via register */
     lda     $27, main

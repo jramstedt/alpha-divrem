@@ -32,7 +32,7 @@ SUBNET_IP   ?= 192.168.1.0
 ALPHA_MAC   ?= 08:00:2b:xx:xx:xx
 ALPHA_IP    ?= 192.168.1.250
 ALPHA_NIC   ?= ewa0
-TARGET      ?= hello.ecoff
+TARGET      ?= test_divrem.bin
 
 # Common dnsmasq arguments shared by both modes
 DNSMASQ_COMMON = \
@@ -90,7 +90,13 @@ test_divrem.elf: $(OBJS) $(LIB_FPU) linker.ld
 test_divrem_int.elf: $(OBJS) $(LIB_INT) linker.ld
 	$(LD) $(LDFLAGS) $(OBJS) $(LIB_INT) -o $@
 
-# Extract raw binary images
+test_divrem.qemu.elf: $(OBJS) $(LIB_FPU) linker.ld
+	$(LD) $(LDFLAGS) --defsym KSEG_BASE=0xfffffc0000000000 $(OBJS) $(LIB_FPU) -o $@
+
+test_divrem_int.qemu.elf: $(OBJS) $(LIB_INT) linker.ld
+	$(LD) $(LDFLAGS) --defsym KSEG_BASE=0xfffffc0000000000 $(OBJS) $(LIB_INT) -o $@
+
+# Extract raw binary images for SRM BOOTP/TFTP netboot
 %.bin: %.elf
 	$(OBJCOPY) -O binary $< $@
 
@@ -105,17 +111,17 @@ test_divrem_int.elf: $(OBJS) $(LIB_INT) linker.ld
 	struct.pack_into("<Q", b, 504, sum(struct.unpack("<63Q", b[:504])) & 0xFFFFFFFFFFFFFFFF); \
 	open("$@", "wb").write(b + p)'
 
-# Convert ELF to ECOFF for SRM BOOTP/TFTP netboot
+# Convert ELF to ECOFF for debug monitor
 %.ecoff: %.elf
 	$(OBJCOPY) -O ecoff-littlealpha $< $@ 2>/dev/null || elf2ecoff $< $@
 
 # Run both test suites in QEMU system emulation (Clipper EV56)
 test run: run-fpu run-int
 
-run-fpu: test_divrem.elf
+run-fpu: test_divrem.qemu.elf
 	$(QEMU) -M clipper -cpu ev56 -nographic -nic none -kernel $<
 
-run-int: test_divrem_int.elf
+run-int: test_divrem_int.qemu.elf
 	$(QEMU) -M clipper -cpu ev56 -nographic -nic none -kernel $<
 
 netboot: $(TARGET)
