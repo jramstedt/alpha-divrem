@@ -7,8 +7,9 @@ CC      := $(CROSS)gcc
 LD      := $(CROSS)ld
 AR      := $(CROSS)ar
 
-CFLAGS  := -mcpu=ev56 -ffreestanding -fno-builtin -O2 -Wall -Wextra
-ASFLAGS := -mcpu=ev56
+CPUS	:= ev56 ev67
+CFLAGS  := -ffreestanding -fno-builtin -O2 -Wall -Wextra
+ASFLAGS :=
 LDFLAGS := -T linker.ld -nostdlib
 
 #export CROSS CFLAGS ASFLAGS LDFLAGS
@@ -17,20 +18,23 @@ LDFLAGS := -T linker.ld -nostdlib
 
 all: lib fpu int
 
-lib: libdivision.a libdivision_int.a
+lib: $(foreach cpu,$(CPUS),libdivision_$(cpu)_fpu.a libdivision_$(cpu)_int.a)
 
-libdivision.a: division.S
-	$(CC) -c $(ASFLAGS) -DUSE_FPU division.S -o division_fpu.o
-	$(AR) rcs $@ division_fpu.o
+division.o: division.S
+	$(CC) -c $(ASFLAGS) -mcpu=ev56 $< -o $@
 
-libdivision_int.a: division.S
-	$(CC) -c $(ASFLAGS) division.S -o division_int.o
-	$(AR) rcs $@ division_int.o
+libdivision_%_int.a: division.o division_%.S
+	$(CC) $(ASFLAGS) -mcpu=$* -c division_$*.S -o division_$*_int.o
+	$(AR) rcs $@ division.o division_$*_int.o
 
-fpu: libdivision.a
+libdivision_%_fpu.a: division.o division_%.S
+	$(CC) $(ASFLAGS) -mcpu=$* -DUSE_FPU -c division_$*.S -o division_$*_fpu.o
+	$(AR) rcs $@ division.o division_$*_fpu.o
+
+fpu: $(foreach cpu,$(CPUS),libdivision_$(cpu)_fpu.a)
 	$(MAKE) -C test fpu
 
-int: libdivision_int.a
+int: $(foreach cpu,$(CPUS),libdivision_$(cpu)_int.a)
 	$(MAKE) -C test int
 
 test: fpu int

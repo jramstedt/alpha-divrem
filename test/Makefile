@@ -14,13 +14,16 @@ ASFLAGS ?= -mcpu=ev56
 LDFLAGS ?= -T linker.ld -nostdlib
 TOP_DIR ?= ..
 
-LIB_FPU := $(TOP_DIR)/libdivision.a
-LIB_INT := $(TOP_DIR)/libdivision_int.a
+CPUS    := ev56 ev67
 OBJS    := crt0.o test_divrem.o
 
-# Output artifacts for both FPU and integer-only builds
-TARGETS := test_divrem test_divrem_int
+# Output artifacts for all CPU (ev56, ev67) and mode (fpu, int) combinations
+TARGETS_FPU := $(foreach cpu,$(CPUS),test_divrem_$(cpu)_fpu)
+TARGETS_INT := $(foreach cpu,$(CPUS),test_divrem_$(cpu)_int)
+TARGETS     := $(TARGETS_FPU) $(TARGETS_INT)
+
 ELFS    := $(addsuffix .elf,$(TARGETS))
+QEMU_ELFS := $(addsuffix .qemu.elf,$(TARGETS))
 BINS    := $(addsuffix .bin,$(TARGETS))
 IMGS    := $(addsuffix .img,$(TARGETS))
 ECOFFS  := $(addsuffix .ecoff,$(TARGETS))
@@ -32,7 +35,7 @@ SUBNET_IP   ?= 192.168.1.0
 ALPHA_MAC   ?= 08:00:2b:xx:xx:xx
 ALPHA_IP    ?= 192.168.1.250
 ALPHA_NIC   ?= ewa0
-TARGET      ?= test_divrem.bin
+TARGET      ?= test_divrem_ev56_fpu.bin
 
 # Common dnsmasq arguments shared by both modes
 DNSMASQ_COMMON = \
@@ -67,15 +70,15 @@ endif
 # Default target builds both QEMU binaries and native SRM boot images
 all: $(BINS) $(IMGS)
 
-fpu: test_divrem.bin test_divrem.img
-int: test_divrem_int.bin test_divrem_int.img
+fpu: $(addsuffix .bin,$(TARGETS_FPU)) $(addsuffix .img,$(TARGETS_FPU))
+int: $(addsuffix .bin,$(TARGETS_INT)) $(addsuffix .img,$(TARGETS_INT))
 ecoff: $(ECOFFS)
 
-$(LIB_FPU):
-	$(MAKE) -C $(TOP_DIR) libdivision.a
+$(TOP_DIR)/libdivision_%_fpu.a:
+	$(MAKE) -C $(TOP_DIR) libdivision_$*_fpu.a
 
-$(LIB_INT):
-	$(MAKE) -C $(TOP_DIR) libdivision_int.a
+$(TOP_DIR)/libdivision_%_int.a:
+	$(MAKE) -C $(TOP_DIR) libdivision_$*_int.a
 
 %.o: %.S
 	$(CC) $(ASFLAGS) -c $< -o $@
@@ -83,18 +86,19 @@ $(LIB_INT):
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# Link FPU and integer-only ELF binaries
-test_divrem.elf: $(OBJS) $(LIB_FPU) linker.ld
-	$(LD) $(LDFLAGS) $(OBJS) $(LIB_FPU) -o $@
+# Link native SRM ELF binaries for any CPU (ev56, ev67) and mode (fpu, int)
+test_divrem_%_fpu.elf: $(OBJS) $(TOP_DIR)/libdivision_%_fpu.a linker.ld
+	$(LD) $(LDFLAGS) $(OBJS) $(TOP_DIR)/libdivision_$*_fpu.a -o $@
 
-test_divrem_int.elf: $(OBJS) $(LIB_INT) linker.ld
-	$(LD) $(LDFLAGS) $(OBJS) $(LIB_INT) -o $@
+test_divrem_%_int.elf: $(OBJS) $(TOP_DIR)/libdivision_%_int.a linker.ld
+	$(LD) $(LDFLAGS) $(LDFLAGS_EXTRA) $(OBJS) $(TOP_DIR)/libdivision_$*_int.a -o $@
 
-test_divrem.qemu.elf: $(OBJS) $(LIB_FPU) linker.ld
-	$(LD) $(LDFLAGS) --defsym KSEG_BASE=0xfffffc0000000000 $(OBJS) $(LIB_FPU) -o $@
+# Link QEMU ELF binaries (HWRPB at physical 0x0 -> KSEG_BASE=0xfffffc0000000000)
+test_divrem_%_fpu.qemu.elf: $(OBJS) $(TOP_DIR)/libdivision_%_fpu.a linker.ld
+	$(LD) $(LDFLAGS) --defsym KSEG_BASE=0xfffffc0000000000 $(OBJS) $(TOP_DIR)/libdivision_$*_fpu.a -o $@
 
-test_divrem_int.qemu.elf: $(OBJS) $(LIB_INT) linker.ld
-	$(LD) $(LDFLAGS) --defsym KSEG_BASE=0xfffffc0000000000 $(OBJS) $(LIB_INT) -o $@
+test_divrem_%_int.qemu.elf: $(OBJS) $(TOP_DIR)/libdivision_%_int.a linker.ld
+	$(LD) $(LDFLAGS) --defsym KSEG_BASE=0xfffffc0000000000 $(OBJS) $(TOP_DIR)/libdivision_$*_int.a -o $@
 
 # Extract raw binary images for SRM BOOTP/TFTP netboot
 %.bin: %.elf
@@ -118,11 +122,17 @@ test_divrem_int.qemu.elf: $(OBJS) $(LIB_INT) linker.ld
 # Run both test suites in QEMU system emulation (Clipper EV56)
 test run: run-fpu run-int
 
-run-fpu: test_divrem.qemu.elf
-	$(QEMU) -M clipper -cpu ev56 -nographic -nic none -kernel $<
+run-fpu: $(addsuffix .qemu.elf,$(TARGETS_FPU))
+	@for cpu in $(CPUS); do \
+		echo "=== QEMU -cpu $${cpu}: test_divrem_$${cpu}_fpu.qemu.elf ==="; \
+		$(QEMU) -M clipper -cpu $${cpu} -nographic -nic none -kernel test_divrem_$${cpu}_fpu.qemu.elf || exit 1; \
+	done
 
-run-int: test_divrem_int.qemu.elf
-	$(QEMU) -M clipper -cpu ev56 -nographic -nic none -kernel $<
+run-int: $(addsuffix .qemu.elf,$(TARGETS_INT))
+	@for cpu in $(CPUS); do \
+		echo "=== QEMU -cpu $${cpu}: test_divrem_$${cpu}_int.qemu.elf ==="; \
+		$(QEMU) -M clipper -cpu $${cpu} -nographic -nic none -kernel test_divrem_$${cpu}_int.qemu.elf || exit 1; \
+	done
 
 netboot: $(TARGET)
 	@echo "========================================================"
@@ -139,4 +149,4 @@ netboot: $(TARGET)
 	sudo dnsmasq $(DNSMASQ_COMMON) $(DNSMASQ_MODE_ARGS)
 
 clean:
-	rm -f $(OBJS) $(ELFS) $(BINS) $(IMGS) $(ECOFFS)
+	rm -f $(OBJS) $(ELFS) $(QEMU_ELFS) $(BINS) $(IMGS) $(ECOFFS)

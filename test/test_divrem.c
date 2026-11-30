@@ -1,6 +1,6 @@
 /*
  * test_divrem.c - Freestanding ABI, edge-case, and rpcc cycle benchmark suite
- *                 for division.S on DEC Alpha 21164A (EV56) via SRM console.
+ *                 for division.S via SRM console.
  *
  * Copyright 2026, Janne Ramstedt
  * SPDX-License-Identifier: CC-BY-4.0
@@ -314,7 +314,7 @@ static void run_benchmarks(void) {
     uint32_t t0, t1;
     volatile uint64_t sink = 0;
 
-    srm_puts("\r\n--- EV56 Hardware Cycle Benchmarks (rpcc, 2000 iterations) ---\r\n");
+    srm_puts("\r\n--- Hardware Cycle Benchmarks (rpcc, 2000 iterations) ---\r\n");
 
     sink ^= call_millicode(__divq, 123456789ULL, 13ULL, "__divq");
     sink ^= call_millicode(__remq, 123456789ULL, 13ULL, "__remq");

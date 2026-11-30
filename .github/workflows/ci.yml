@@ -21,22 +21,30 @@ jobs:
         run: |
           make all
 
-      - name: Run bare-metal verification suites in QEMU (Clipper EV56)
+      - name: Run bare-metal verification suites in QEMU (Clipper)
         run: |
           set -o pipefail
           timeout 60s make test | tee qemu-test.log
-          grep -F "[PASS] All 8 routines" qemu-test.log | wc -l | grep -qx "2"
+          grep -F "[PASS] All 8 routines" qemu-test.log | wc -l | grep -qx "4"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
           name: alpha-ev56-divrem-artifacts
           path: |
-            libdivision.a
-            libdivision_int.a
-            test/test_divrem.elf
-            test/test_divrem.bin
-            test/test_divrem.img
-            test/test_divrem_int.elf
-            test/test_divrem_int.bin
-            test/test_divrem_int.img
+            libdivision_ev56_int.a
+            libdivision_ev56_fpu.a
+            libdivision_ev67_int.a
+            libdivision_ev67_fpu.a
+            test/test_divrem_ev56_fpu.bin
+            test/test_divrem_ev56_fpu.img
+            test/test_divrem_ev56_fpu.qemu.elf
+            test/test_divrem_ev56_int.bin
+            test/test_divrem_ev56_int.img
+            test/test_divrem_ev56_int.qemu.elf
+            test/test_divrem_ev67_fpu.bin
+            test/test_divrem_ev67_fpu.img
+            test/test_divrem_ev67_fpu.qemu.elf
+            test/test_divrem_ev67_int.bin
+            test/test_divrem_ev67_int.img
+            test/test_divrem_ev67_int.qemu.
