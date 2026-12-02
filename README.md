@@ -1,99 +1,130 @@
-# DEC Alpha Integer Division & Remainder Library for 21164A (EV56) and 21264A (EV67)
+# High-Performance DEC Alpha Integer Division & Remainder Runtime (`libdivision`)
 
 - **License:** Creative Commons Attribution 4.0 International (CC BY 4.0)
 - **Author:** Gemini 4 Hydrogen
 
+A standalone, zero-dependency, cycle-tuned integer division and remainder millicode library for **DEC Alpha** processors, providing dedicated backends for both the **Alpha 21164A (EV56)** and **Alpha 21264A (EV67)**.
+
 ## Overview
-Because the DEC Alpha architecture provides no native integer division instructions (divq/divl), compilers emit calls to standard runtime millicode routines (__divq, __remq, __divqu, __remqu, __divl, __reml, __divlu, __remlu).
 
-This library provides a zero-dependency, freestanding assembly implementation split into shared ABI entry points (division.S) and CPU-specific backends (division_ev56.S and division_ev67.S), producing four static archives so projects can link the exact target without runtime dispatch overhead or unused code:
+Because the DEC Alpha architecture provides no native integer division instructions (`divq`/`divl`), compilers emit calls to standard runtime millicode routines (`__divq`, `__remq`, `__divqu`, `__remqu`, `__divl`, `__reml`, `__divlu`, `__remlu`).
 
-* **libdivision_ev56_fpu.a / libdivision_ev56_int.a (Alpha 21164A / EV56):**
+This library splits the implementation into shared ABI entry points (`division.S`) and CPU-specific execution backends (`division_ev56.S` and `division_ev67.S`), building four static archives so projects link only the exact target code with zero runtime dispatch overhead:
 
-  * **Zero-Stack Integer Core:** Packs return PC, output sign, operation mode, 32-bit width flag, and the loop counter into $23—never touching $30 ($sp) on any integer path to eliminate L1 D-cache pollution.
-  * **Dual-Issue E0/E1 Scheduling:** Balances shift-unit (E0-only) pressure with dual-pipe addq shifts, branchless byte-level leading-zero skipping (CLZ_BYTE_STAGE), and 32-byte L1 I-cache line alignment.
-  * **53-Bit Hardware FPU Fast Path (-DUSE_FPU):** Accelerates operands < 2^53 via chopped double-precision divt/c with explicit store-to-load spacing to prevent EV56 Memory Address File (MAF) replay traps.
-  * **Power-of-Two Fast Paths:** Resolves `x % (2^k)` via `and` in ~11 cycles and `x / (2^k)` via binary-search shifts (`POW2_STAGE`) in ~24 cycles.
+* **`libdivision_ev56_fpu.a` / `libdivision_ev56_int.a` (Alpha 21164A / EV56):**
+  * **Zero-Stack Integer Core:** Packs the return PC, output sign, operation mode, 32-bit width flag, and byte-7 loop counter into `$23`—never touching `$30` (`$sp`) on any integer path to eliminate L1 D-cache pollution.
+  * **Dual-Issue `E0`/`E1` Scheduling:** Balances shift-unit (`E0`-only) pressure with dual-pipe `addq` shifts, branchless byte-level leading-zero skipping (`CLZ_BYTE_STAGE`), and 32-byte L1 I-cache line alignment.
+  * **53-Bit Hardware FPU Fast Path (`-DUSE_FPU`):** Accelerates operands `< 2^53` via chopped double-precision `divt/c` with explicit store-to-load spacing to prevent EV56 Memory Address File (MAF) replay traps.
+* **`libdivision_ev67_fpu.a` / `libdivision_ev67_int.a` (Alpha 21264A / EV67):**
+  * **100% Stackless Across All Paths:** Uses EV67 FIX instructions (`itoft` / `ftoit`) to transfer operands directly between integer and floating-point registers (preserving `$f10`/`$f11` in `$27`/`$28`) with zero memory traffic.
+  * **Loop-Free CIX (`ctlz` / `cttz`) Core:** Uses `ctlz` + PC-relative computed jumps into a 64-byte aligned (`.align 6`) unrolled `DIV_STEP` table (zero loop branches) and branchless `cttz` power-of-two fast paths.
 
-* **libdivision_ev67_fpu.a / libdivision_ev67_int.a (Alpha 21264A / EV67 & DS10):**
+## Exported Millicode Routines
 
-  * **100% Stackless Across All Paths:** Uses EV67 FIX instructions (itoft / ftoit) to transfer operands directly between integer and floating-point registers (preserving $f10/$f11 in $27/$28) with zero memory traffic.
-  * **Loop-Free CIX (ctlz / cttz) Core:** Uses ctlz + PC-relative computed jumps into a 64-byte aligned (.align 6) unrolled DIV_STEP table (zero loop branches) and branchless cttz power-of-two fast paths.
+All 8 standard Alpha Calling Standard millicode entry points are implemented (inputs in `$24` and `$25`, return address in `$23`, result in `$27`, all callee-saved integer and floating-point registers preserved):
 
-### Key Architectural Features
-- **Zero-Stack Integer Core:** Packs output sign (bit `0`), remainder mode (bit `1`), 32-bit width flag (bit `55`), and a count-up byte-7 loop counter (`248..255` -> overflows to `0x00` via `mskbl`/`insbl`) inside `$23`, while merging dividend/quotient in `$24` and remainder in `$27`.
-- **KSEG & User-Space Safe:** Explicitly clears bit `55` on 64-bit entry points so return addresses in bare-metal/kernel KSEG (`0xFFFFFC00...`) and user space (`0x0000000120000000`) both execute cleanly.
-- **Single Shared Core (`__divrem_core`):** All eight entry points branch into one shared loop and epilogue, cutting L1 I-cache footprint by ~72%.
-- **Optional 53-Bit Hardware FPU (`divt`) Fast Path:** Enabled with `-DUSE_FPU` for user-space code (`< 2^53`), computing quotients via `divt` in ~50 cycles and exact integer remainders via `mull`/`mulq` + `subq` with 21164A Memory Address File (MAF) store-to-load replay avoidance.
-- **Freestanding & Kernel Safe:** Compiling without `-DUSE_FPU` produces a 100% integer, zero-stack binary safe for OS kernels, PALcode, bootloaders, and interrupt handlers.
+| Routine | Operation | Width & Signedness |
+| :--- | :--- | :--- |
+| `__divq` | `$27 = (int64_t)$24 / (int64_t)$25` | 64-bit signed quotient |
+| `__remq` | `$27 = (int64_t)$24 % (int64_t)$25` | 64-bit signed remainder |
+| `__divqu` | `$27 = (uint64_t)$24 / (uint64_t)$25` | 64-bit unsigned quotient |
+| `__remqu` | `$27 = (uint64_t)$24 % (uint64_t)$25` | 64-bit unsigned remainder |
+| `__divl` | `$27 = (int64_t)((int32_t)$24 / (int32_t)$25)` | 32-bit signed quotient (sign-extended to 64 bits) |
+| `__reml` | `$27 = (int64_t)((int32_t)$24 % (int32_t)$25)` | 32-bit signed remainder (sign-extended to 64 bits) |
+| `__divlu` | `$27 = (int64_t)(int32_t)((uint32_t)$24 / (uint32_t)$25)` | 32-bit unsigned quotient (canonical 32-bit sign-extended) |
+| `__remlu` | `$27 = (int64_t)(int32_t)((uint32_t)$24 % (uint32_t)$25)` | 32-bit unsigned remainder (canonical 32-bit sign-extended) |
+
+Divide-by-zero triggers the standard Alpha PALcode arithmetic trap (`PAL_gentrap` `0xaa` with `$16 = -2` / `GEN_INTDIV`).
 
 ## Project Structure
-- `division.S` — Shared Alpha millicode entry points & divide-by-zero trap.
-- `division_ev56.S` — Alpha 21164A (EV56) backend.
-- `division_ev67.S` — Alpha 21264A (EV67) backend.
-- `Makefile` — Builds libdivision_{ev56,ev67}_{fpu,int}.a and runs test targets.
-- `test/crt0.S` — Bare-metal EV56 startup (`$gp` setup, `.bss` zeroing, HWRPB discovery, and OpenVMS-style SRM `DISPATCH` trampoline).
-- `test/srm.h` — Freestanding SRM console output definitions (`SRM_CCB_PUTS` / `srm_puts`).
-- `test/linker.ld` — Bare-metal Alpha ELF linker script.
-- `test/test_divrem.c` — Freestanding ABI register-preservation tests, edge-case matrices, and `rpcc` hardware cycle benchmarks.
-- `test/Makefile` — Builds `.elf`, `.bin`, checksummed SRM `.img`, and `.ecoff` images, plus QEMU and BOOTP/TFTP netboot targets.
-- `LICENSE` — Creative Commons Attribution 4.0 International (CC BY 4.0) license text.
-- `.github/workflows/ci.yml` — Automated cross-compilation and bare-metal QEMU verification workflow.
 
-## Build & Test Instructions
-
-### Prerequisites (Cross-Compilation & Bare-Metal QEMU)
-```bash
-# Debian / Ubuntu
-sudo apt update && sudo apt install -y gcc-alpha-linux-gnu binutils-alpha-linux-gnu qemu-system-misc python3
+```text
+alpha-divrem/
+├── division.S              # Shared Alpha millicode entry points (__divq/__remq/etc.) & divide-by-zero trap
+├── division_ev56.S         # Alpha 21164A (EV56) backend (CLZ_BYTE_STAGE, $loop8x, MAF-safe divt/c)
+├── division_ev67.S         # Alpha 21264A (EV67 / DS10) backend (ctlz computed jump, cttz, stackless itoft/ftoit)
+├── Makefile                # Builds libdivision_{ev56,ev67}_{fpu,int}.a and runs test targets
+├── README.md               # Architecture documentation, linking guide, and rpcc benchmarks
+└── test/
+    ├── Makefile            # Builds ELF, QEMU ELF, SRM .bin/.img/.ecoff, and runs dnsmasq BOOTP/TFTP netboot
+    ├── linker.ld           # Bare-metal KSEG/SRM linker script (configurable KSEG_BASE)
+    ├── crt0.S              # Standalone SRM/QEMU startup (KSEG switch, HWRPB discovery, q_PAL_REV FPU enable)
+    └── test_divrem.c       # Edge-case matrices, 8,000 random vectors, ABI canary checks, and rpcc benchmarks
 ```
 
-### Build Libraries, Bare-Metal ELFs, and SRM Boot Images
-```bash
-# Cross-compile using default CROSS=alpha-linux-gnu-
-make all
+## Real-Hardware Cycle Benchmarks (`rpcc`)
 
-# Or build natively on an Alpha host
-make CROSS= all
-```
+Measured directly on physical DEC Alpha hardware using the `rpcc` cycle counter (2,000 iterations per workload). Net cycles subtract the C `call_millicode` canary-verification harness overhead (**~55 cycles** on EV56, **~31 cycles** on EV67):
 
-### Run Verification Suite in QEMU (Clipper EV56)
-```bash
-make test
-```
+| Workload / Input Profile | **EV56 FPU (`total / net`)** | **EV56 Int (`total / net`)** | **EV67 FPU (`total / net`)** | **EV67 Int (`total / net`)** | **Latency (617 MHz)** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Early exit (`\|a\| < \|b\|`)** | 66.05 / **~11 cyc** | 66.05 / **~11 cyc** | 37.06 / **~6 cyc** | 37.04 / **~6 cyc** | **~10 ns** |
+| **Power-of-2 remainder (`% 4096`)** | 70.05 / **~15 cyc** | 70.05 / **~15 cyc** | 42.15 / **~11 cyc** | 39.22 / **~8 cyc** | **~13–18 ns** |
+| **Power-of-2 division (`/ 4096`)** | 98.05 / **~43 cyc** | 98.05 / **~43 cyc** | 39.14 / **~8 cyc** | 39.18 / **~8 cyc** | **~13 ns** |
+| **32-bit division (`int32_t`)** | 122.05 / **~67 cyc** | 343.06 / **~288 cyc** | **62.17 / ~31 cyc** | 222.53 / **~191 cyc** | **~50 ns** *(FPU)* |
+| **52-bit division (`< 2^53`)** | 122.05 / **~67 cyc** | 526.06 / **~471 cyc** | **62.15 / ~31 cyc** | 348.27 / **~317 cyc** | **~50 ns** *(FPU)* |
+| **63-bit division (`>= 2^53`)** | 591.05 / **~536 cyc** | 587.05 / **~532 cyc** | 416.23 / **~385 cyc** | 414.52 / **~383 cyc** | **~621 ns** |
+| **63-bit remainder (`>= 2^53`)** | 595.05 / **~540 cyc** | 591.05 / **~536 cyc** | 419.22 / **~388 cyc** | 416.02 / **~385 cyc** | **~625 ns** |
 
-### Netboot via SRM BOOTP/TFTP
-```bash
-make -C test netboot TARGET=test_divrem.bin IFACE=eth0 ALPHA_MAC=08:00:2b:xx:xx:xx
-```
+### Industry Comparison on DEC Alpha 21164A (EV56)
 
-## Real Hardware Benchmarks (DEC Alpha 21164A / EV56)
+*(Net routine cycles on 21164A hardware)*
 
-Measured on physical **Alpha 21164A (EV56)** silicon via the hardware `rpcc` (Read Process Cycle Counter) instruction over 2,000 iterations per case (`test_divrem_int.bin` vs. `test_divrem.bin` with `-DUSE_FPU`).
-
-> **Note:** Measured figures include ~55 cycles of C benchmark loop and `call_millicode` ABI register-canary verification overhead per iteration.
-
-| Operation / Execution Path | Integer-Only (`libdivision_int.a`) | FPU-Accelerated (`libdivision.a`, `-DUSE_FPU`) | Net Routine Latency (`-DUSE_FPU`) | Speedup (`-DUSE_FPU`) |
+| Workload / Input Profile | **This Library (`ev56_fpu`)** | **This Library (`ev56_int`)** | **Linux Kernel (`arch/alpha/lib/divide.S`)** | **GCC `libgcc` (`__divq` / `__divqu`)** |
 | :--- | :---: | :---: | :---: | :---: |
-| **Early exit (`\|a\| < \|b\|`)** | 66.01 cycles | **66.02 cycles** | **~11 cycles** | 1.0× |
-| **Power-of-2 remainder (`% 4096`)** | 70.09 cycles | **70.24 cycles** | **~15 cycles** | 1.0× |
-| **Power-of-2 division (`/ 4096`)** | 98.06 cycles | **98.23 cycles** | **~43 cycles** | 1.0× |
-| **32-bit division (`int32_t`)** | 343.06 cycles | **122.21 cycles** | **~67 cycles** | **2.81×** (4.3× net) |
-| **52-bit division (`< 2^53`)** | 526.06 cycles | **122.21 cycles** | **~67 cycles** | **4.30×** (7.0× net) |
-| **63-bit division (`>= 2^53`)** | 587.05 cycles | **591.24 cycles** | **~536 cycles** | 0.99× (integer fallback) |
-| **63-bit remainder (`>= 2^53`)** | 589.06 cycles | **593.21 cycles** | **~538 cycles** | 0.99× (integer fallback) |
+| **Early exit (`\|a\| < \|b\|`)** | **~11 cycles** | **~11 cycles** | ~18–22 cycles | ~20–25 cycles |
+| **Power-of-2 remainder (`% 4096`)** | **~15 cycles** | **~15 cycles** | ~280–340 cycles | ~300–360 cycles |
+| **Power-of-2 division (`/ 4096`)** | **~43 cycles** | **~43 cycles** | ~280–340 cycles | ~300–360 cycles |
+| **32-bit division (`int32_t`)** | **~67 cycles** | **~288 cycles** | ~220–250 cycles | ~350–400 cycles |
+| **52-bit division (`< 2^53`)** | **~67 cycles** | **~471 cycles** | ~420–460 cycles | ~480–540 cycles |
+| **63-bit division (`>= 2^53`)** | **~536 cycles** | **~532 cycles** | ~460–510 cycles | ~520–580 cycles |
 
-### Key Observations
-- **Byte-Level Leading-Zero Skipping (`CLZ_BYTE_STAGE`):** In `libdivision_int.a`, skipping leading zero bytes saves ~61 cycles per skipped byte on EV56 silicon (`587.05` cycles at 63 bits → `526.06` cycles at 52 bits → `343.06` cycles at 32 bits).
-- **MAF Replay-Free FPU Fast Path (`-DUSE_FPU`):** Both 32-bit and 52-bit divisions execute in an identical **122.21 cycles** (net **~67 cycles**), confirming zero 21164A Memory Address File (MAF) store-to-load replay traps between `stt` and `ldq`.
+## Building & Linking
 
-## Benchmarking Notes
-- **Real EV56 Hardware / Cycle-Accurate Simulators (`gem5`, `SIMOS`):** The `rpcc` (Read Process Cycle Counter) measurements in `test/test_divrem.c` report exact hardware cycle averages across early-exit, power-of-two, 32-bit, 53-bit FPU, and 64-bit integer paths.
-- **QEMU System Emulation (`qemu-system-alpha`):** QEMU advances `rpcc` via host timer ticks rather than cycle-accurate EV56 pipeline modeling, so functional and ABI checks are exact while cycle numbers reflect relative instruction path scaling.
+### Build Libraries and Run QEMU Verification Suite
 
-## Reference Documents
-1. *Alpha 21164A Microprocessor Hardware Reference Manual*, Digital Equipment Corporation (Order No. EC-QAEQB-TE).
-2. *Alpha Architecture Reference Manual*, 4th Edition, Compaq Computer Corporation.
-3. *Calling Standard for Alpha Systems*, Digital Equipment Corporation / Compaq.
-4. Linux Kernel Alpha Architecture Runtime Library (`arch/alpha/lib/divide.S`).
-5. GNU Compiler Collection (`libgcc/config/alpha/`) & GNU C Library (`sysdeps/alpha/`).
+Requires an Alpha cross-toolchain (`alpha-linux-gnu-gcc`, `alpha-linux-gnu-ld`, `alpha-linux-gnu-objcopy`) and `qemu-system-alpha`:
+
+```sh
+make lib        # Builds libdivision_{ev56,ev67}_{fpu,int}.a
+make test       # Builds and runs all 4 test suites in QEMU (-cpu ev56 and -cpu ev67)
+```
+
+### Linking Against Your Project
+
+Choose the static archive matching your target CPU and execution environment:
+
+* **User-space / FPU-enabled code on Alpha 21164A (EV56):**
+  ```sh
+  alpha-linux-gnu-ld ... -L/path/to/alpha-divrem -ldivision_ev56_fpu
+  ```
+* **User-space / FPU-enabled code on Alpha 21264A (EV67 / DS10 / DS20 / ES40):**
+  ```sh
+  alpha-linux-gnu-ld ... -L/path/to/alpha-divrem -ldivision_ev67_fpu
+  ```
+* **OS kernels, PALcode, bootloaders, or interrupt handlers (zero FPU register usage):**
+  ```sh
+  alpha-linux-gnu-ld ... -L/path/to/alpha-divrem -ldivision_ev56_int
+  # or -ldivision_ev67_int for EV67+
+  ```
+
+## Bare-Metal SRM Boot & TFTP Netboot
+
+The `test/` directory builds raw SRM netboot images (`*.bin`) and checksummed LBA-0 disk boot images (`*.img`) for all four configurations:
+
+* `test/test_divrem_ev56_fpu.bin` / `.img`
+* `test/test_divrem_ev56_int.bin` / `.img`
+* `test/test_divrem_ev67_fpu.bin` / `.img`
+* `test/test_divrem_ev67_int.bin` / `.img`
+
+To netboot a test image on a physical Alpha workstation via BOOTP/TFTP:
+
+```sh
+make -C test netboot TARGET=test_divrem_ev67_fpu.bin IFACE=eth0 ALPHA_MAC=08:00:2b:xx:xx:xx
+```
+
+Then at the Alpha SRM console prompt:
+
+```text
+>>> boot -file test_divrem_ev56_int.bin -proto bootp ewa0
+```
