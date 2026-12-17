@@ -26,10 +26,10 @@
      * across all 4 integer pipes (L0/L1/U0/U1) alongside srl in U0/U1.
      */
     .macro DIV_STEP
-        srl     $24, 63, $28                    /* U0/U1: Extract MSB of dividend */
-        addq    $27, $27, $27                   /* L0/L1/U0/U1: rem <<= 1 */
-        addq    $24, $24, $24                   /* L0/L1/U0/U1: dividend/quotient <<= 1 */
-        or      $27, $28, $27                   /* L0/L1/U0/U1: rem |= MSB */
+        srl     $24, 63, $28                    /* Slot 0 (U): Extract MSB of dividend */
+        addq    $27, $27, $27                   /* Slot 1 (L): rem <<= 1 */
+        or      $27, $28, $27                   /* Slot 2 (U): rem |= MSB (same cluster as srl!) */
+        addq    $24, $24, $24                   /* Slot 3 (L): dividend/quotient <<= 1 */
         cmpule  $25, $27, $28                   /* L0/L1/U0/U1: $28 = 1 if rem >= divisor */
         or      $24, $28, $24                   /* L0/L1/U0/U1: Set quotient bit 0 */
         cmovne  $28, $25, $28                   /* L0/L1/U0/U1: $28 = ($28 ? divisor : 0) */
@@ -53,19 +53,19 @@
 __divrem_core:
     /* --- Step 1: Fast-Path Early Exits --- */
     cmpult  $24, $25, $28                   /* Compare unsigned |a| < |b| */
-    bne     $28, $early_lt             /* If |a| < |b|, return 0 or a immediately */
+    bne     $28, $early_lt                  /* If |a| < |b|, return 0 or a immediately */
 
     /* --- Step 2: Power-of-Two Divisor Fast Path: (|b| & (|b| - 1)) == 0 --- */
     subq    $25, 1, $28                     /* $28 = |b| - 1 (kept ready in $28!) */
     and     $25, $28, $27                   /* $27 = |b| & (|b| - 1) */
-    beq     $27, $pow2_fastpath        /* Exact power of two -> $28 already |b| - 1 */
+    beq     $27, $pow2_fastpath             /* Exact power of two -> $28 already |b| - 1 */
 
 #ifdef USE_FPU
     /* --- Step 3: 53-Bit Hardware FPU Fast Path (itoft/ftoit + 15-cycle divt) ---
      * Since Step 1 proved |a| >= |b|, both are < 2^53 iff |a| < 2^53.
      */
     srl     $24, 53, $28                    /* Check if any bit >= 53 is set in |a| */
-    beq     $28, $fpu_fastpath         /* Both < 2^53: execute zero-replay FPU divide */
+    beq     $28, $fpu_fastpath              /* Both < 2^53: execute zero-replay FPU divide */
 #endif
 
     /* --- Step 4: Loop-Free CIX (ctlz) Computed-Jump Integer Core --- */
@@ -75,10 +75,9 @@ __divrem_core:
 
     br      $27, 1f                         /* L1/U1: $27 = PC at label 1: */
 1:  addq    $27, $28, $28                   /* $28 = 1b + (lz * 32) */
-    lda     $28, ($unrolled_64 - 1b)($28) /* Target step[lz] in unrolled block */
-
+    lda     $28, ($unrolled_64 - 1b)($28)   /* Target step[lz] in unrolled block */
     clr     $27                             /* rem = 0 */
-    jmp     $31, ($28), 0                   /* Jump directly to step[lz] (zero loop!) */
+    jmp     $31, ($28), $unrolled_64        /* Jump directly to step[lz] */
 
     .align 6
 $unrolled_64:
@@ -93,7 +92,7 @@ $unrolled_64:
     /* ========================================================================
      * Shared EV67 Epilogue: Sign Application, 32-Bit Sign-Extension & Return
      * ======================================================================== */
-    .align 5
+    .align 4
 $epilogue:
     negq    $27, $28                        /* $28 = -|result| */
     cmovlbs $23, $28, $27                   /* Apply negative sign if bit 0 of $23 is 1 */
@@ -110,7 +109,7 @@ $epilogue:
     /* ========================================================================
      * Branchless Power-of-Two Fast Path ($28 already holds |b| - 1)
      * ======================================================================== */
-    .align 6
+    .align 4
 $pow2_fastpath:
     and     $24, $28, $27                   /* $27 = |a| & (|b| - 1) (remainder candidate) */
     cttz    $25, $28                        /* $28 = k = log2(|b|) */
@@ -122,7 +121,7 @@ $pow2_fastpath:
     /* ========================================================================
      * Early Exit Helpers (|a| < |b| and |a| == |b|)
      * ======================================================================== */
-    .align 5
+    .align 4
 $early_lt:
     and     $23, 2, $28                     /* Test remainder mode */
     clr     $27                             /* Default quotient = 0 */
@@ -140,13 +139,13 @@ $early_lt:
      *      overlapping the 3-cycle itoft latency completely with the 15-cycle divt/c!
      *   3. Preserves both $f10 and $f11 in $27/$28 with zero stack traffic.
      * ======================================================================== */
-    .align 6
+    .align 4
 $fpu_fastpath:
-    /* Cycle 0: Save $f10 (L0), push |a| -> $f10 (U0), save $f11 (L1), push |b| -> $f11 (U1) */
-    ftoit   $f10, $27                       /* L0: Save caller's $f10 in $27 (3 cyc) */
-    itoft   $24, $f10                       /* U0: Move |a| -> $f10 (3 cyc, renames $f10!) */
-    ftoit   $f11, $28                       /* L1: Save caller's $f11 in $28 (3 cyc) */
-    itoft   $25, $f11                       /* U1: Move |b| -> $f11 (3 cyc, renames $f11!) */
+    /* Group L-class ftoit saves (L0+L1) then L-class itoft transfers (L0+L1) (Table 2-2) */
+    ftoit   $f10, $27                       /* L0/FST0: Save caller's $f10 in $27 (3 cyc) */
+    ftoit   $f11, $28                       /* L1/FST1: Save caller's $f11 in $28 (3 cyc) */
+    itoft   $24, $f10                       /* L0: Move |a| -> $f10 (4 cyc, renames $f10!) */
+    itoft   $25, $f11                       /* L1: Move |b| -> $f11 (4 cyc, renames $f11!) */
 
     /* Cycle 3: Convert |a| and |b| to IEEE double in FA pipe (1 cyc issue spacing) */
     cvtqt   $f10, $f10                      /* FA: Convert |a| -> double (4 cyc) */
