@@ -42,7 +42,7 @@ Divide-by-zero triggers the standard Alpha PALcode arithmetic trap (`PAL_gentrap
 alpha-divrem/
 ├── division.S              # Shared Alpha millicode entry points (__divq/__remq/etc.) & divide-by-zero trap
 ├── division_ev56.S         # Alpha 21164A (EV56) backend (CLZ_BYTE_STAGE, $loop8x, MAF-safe divt/c)
-├── division_ev67.S         # Alpha 21264A (EV67 / DS10) backend (ctlz computed jump, cttz, stackless itoft/ftoit)
+├── division_ev67.S         # Alpha 21264A (EV67) backend (ctlz computed jump, cttz, stackless itoft/ftoit)
 ├── Makefile                # Builds libdivision_{ev56,ev67}_{fpu,int}.a and runs test targets
 ├── README.md               # Architecture documentation, linking guide, and rpcc benchmarks
 └── test/
